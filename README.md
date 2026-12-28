@@ -1,6 +1,6 @@
 # 운동 기록
 
-**[앱 열기](https://claude.ai/artifact/MFxMTt8z7UCPUaqYWNw3Pb)** (본인만 열 수 있어요)
+**[앱 열기](https://simpson89.github.io/workout-log-by-claude/)**
 
 운동을 한 번 눌러 기록하고, 쌓인 기록을 바탕으로 격려와 목표 제안을 받는 웹앱입니다. 설치나 빌드 없이 `index.html`을 열면 됩니다.
 
