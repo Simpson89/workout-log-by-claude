@@ -2,6 +2,7 @@
   const C = Core, $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const copy = (x) => JSON.parse(JSON.stringify(x));
+  let sy = { state: 'off', last: 0, pending: 0 }, store = null;
   let days = {}, settings = copy(C.DEFAULTS), ready = false, today = C.localToday();
   let sel = today, month = today.slice(0, 7), metric = 'days', pick = null, shown = null, log = null, exId = null, undo = null, toastT;
   const newId = () => 'i' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -121,8 +122,34 @@
       return `<li><div class="r"><b>${esc(e.name)}</b><button class="txt" data-exedit="${esc(e.id)}" aria-label="${esc(e.name)} 고치기">고치기</button>${t ? '' : `<button class="btn2" data-tset="${esc(e.id)}" data-v="${C.suggestTarget(days, e, today)}">목표 정하기</button>`}</div>` +
         (t ? `<div class="r"><span style="flex:1">${C.num(v)} / ${C.num(t)}${e.unit}${v >= t ? ', 달성!' : ''}</span><span class="st"><button data-tset="${esc(e.id)}" data-v="${t - step}" aria-label="${esc(e.name)} 목표 줄이기">−</button><button data-tset="${esc(e.id)}" data-v="${t + step}" aria-label="${esc(e.name)} 목표 늘리기">＋</button></span><button class="txt" data-tset="${esc(e.id)}" data-v="0" aria-label="${esc(e.name)} 목표 없애기">없애기</button></div><div class="track"><i style="width:${Math.min(100, (v / t) * 100)}%"></i></div>` : '') + '</li>';
     }).join('');
-    $('where').textContent = store.mode === 'cloud' ? '기록은 내 Claude 계정에 저장돼서 다른 기기에서 열어도 이어져요. 가끔 복사해서 메모장에 남겨두면 더 안전해요.' : '기록은 이 브라우저에만 저장돼요. 브라우저 데이터를 지우면 사라지니 가끔 복사해서 메모장에 남겨두세요.';
+    $('where').textContent = store.mode === 'cloud' ? '기록은 내 Claude 계정에 저장돼서 다른 기기에서 열어도 이어져요. 가끔 복사해서 메모장에 남겨두면 더 안전해요.' : sy.state === 'off' ? '지금은 이 브라우저에만 저장돼요. 브라우저 데이터를 지우면 사라지니 위에서 연결하거나, 복사해서 메모장에 남겨두세요.' : '기록은 이 기기와 저장 서버에 함께 있어요. 가끔 복사해서 메모장에 남겨두면 더 안전해요.';
   }
+  // ---- 기기 연동 ----
+  function drawSync() {
+    if (!store || store.mode !== 'local') return;
+    const on = sy.state !== 'off' && sy.state !== 'auth', wait = sy.pending ? ` 아직 못 보낸 기록 ${C.num(sy.pending)}건은 이 기기에 안전하게 있고, 연결되면 보내요.` : '';
+    $('syncBox').hidden = false; $('syF').hidden = on; $('syOn').hidden = !on;
+    $('syTx').textContent = {
+      off: '연결하면 폰과 PC에서 같은 기록을 이어 써요. 기기마다 한 번만 비밀번호를 넣으면 돼요.',
+      busy: '맞추는 중이에요.',
+      ok: `연결됐어요. 마지막으로 맞춘 시각은 ${new Date(sy.last).toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' })}이에요.`,
+      auth: '비밀번호가 맞지 않아요. 저장 서버에 정한 비밀번호를 다시 넣어주세요.' + wait,
+      wait: '비밀번호를 여러 번 틀려서 잠시 막혔어요. 한 시간 안에 풀려요.' + wait,
+      setup: '저장 서버 설정이 덜 끝났어요. DB 바인딩과 PASS 비밀번호를 확인해주세요.' + wait,
+      offline: '인터넷이 끊겨 있어요.' + wait,
+      error: '저장 서버에 연결하지 못했어요. 잠시 뒤 저절로 다시 시도해요.' + wait,
+    }[sy.state];
+  }
+  $('syF').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const p = $('syPw').value.trim();
+    if (!p) return toast('비밀번호를 넣어주세요.');
+    const b = ev.target.querySelector('.btn'); b.disabled = true;
+    const s = await store.connect(p); b.disabled = false;
+    if (s === 'ok') { $('syPw').value = ''; toast('연결됐어요. 이제 기록이 이어져요.'); }
+  });
+  $('syNow').addEventListener('click', () => store.sync());
+  $('syOff').addEventListener('click', () => { store.disconnect(); toast('연결을 끊었어요. 기록은 이 기기에 남아 있어요.'); });
   const tabs = ['today', 'review', 'goal'];
   const tab = () => (tabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'today');
   function render() {
@@ -241,10 +268,15 @@
 
   // ---- 시작 ----
   const note = (t) => { $('msgTx').textContent = t; $('msg').hidden = !t; };
-  const store = Store.open({
+  store = Store.open({
+    sync(s) {
+      const was = sy.state; sy = s;
+      if (s.state !== 'busy') note(s.state === 'auth' ? '저장 서버 비밀번호가 맞지 않아요. 목표 탭에서 다시 연결해주세요.' : s.pending && ['error', 'setup', 'wait', 'offline'].includes(s.state) ? `다른 기기로 못 보낸 기록이 ${C.num(s.pending)}건 있어요. 이 기기에는 저장됐어요.` : '');
+      queueMicrotask(() => { drawSync(); if (ready && was !== s.state && s.state !== 'busy' && tab() === 'goal') drawGoal(); });
+    },
     data(st) {
       if (!ready) shown = null;
-      ready = true; days = st.days; settings = st.settings || copy(C.DEFAULTS); note('');
+      ready = true; days = st.days; settings = st.settings || copy(C.DEFAULTS); if (window.claude && window.claude.use) note('');
       queueMicrotask(render);
     },
     slow() { note('기록을 불러오는 데 오래 걸리고 있어요. 인터넷 연결을 확인해주세요.'); },
